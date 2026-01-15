@@ -11,6 +11,8 @@ from .a2a_models import (
     MessagePart, MessageConfiguration, ArtifactMessagePart
 )
 
+
+
 class LingoFlowAgent:
     def __init__(self):
         groq_api_key = os.getenv("GROQ_API_KEY")
@@ -97,6 +99,8 @@ class LingoFlowAgent:
         if raw_text.strip().lower() == 'help':
             return _invalid_body_response(request_id="", error=str(self.help_text))
         
+        translation_details = await self._extract_translation_details(raw_text)
+        print("Extracted details:", translation_details)
         # Call Groq
         completion = self.client.chat.completions.create(
             model="llama-3.3-70b-versatile",
@@ -168,7 +172,61 @@ class LingoFlowAgent:
             history=history
         )
     
-  
+    async def _extract_translation_details(self, text: str) -> dict:
+        tools = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "extract_translation_details",
+                        "description": "Extract the text to translate and target language from the user input.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "text_to_translate": {
+                                    "type": "string",
+                                    "description": "The text that needs to be translated."
+                                },
+                                "target_lang": {
+                                    "type": "string",
+                                    "description": "The target language for translation, in ISO-639-1 code."
+                                },
+                                "source_lang": {
+                                    "type": "string",
+                                    "description": "The source language of the text, in ISO-639-1 code. If not specified, assume 'en'.",
+                                    "default": "en"
+                                }
+                            },
+                            "required": ["text_to_translate", "target_lang"],
+                            "additionalProperties": False
+                        }
+                    }
+                }
+            ]
 
+        messages = [
+            {"role": "system", "content": (
+                "You are an expert at extracting structured data from conversations. "
+                "Use the most recent user messages to accurately fill in the requested tool parameters. "
+                "Only include values that can be confidently derived from the conversation. "
+                "If a field is not mentioned or unclear, keep its original value or leave as null if appropriate. "
+                "Prioritize recency: the latest user request overrides any prior conflicting information."
+            )},
+            {"role": "user", "content": text}
+        ]
+        response = self.client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=messages,
+                tools=tools,
+                temperature=0.0,
+                max_tokens=2048,
+            )
+           
+        message = response.choices[0].message
 
+        if message.tool_calls:
+            tool_call = message.tool_calls[0]
+            if tool_call.function.name == "extract_translation_details":
+                arguments = tool_call.function.arguments
+                parsed = json.loads(arguments)
 
+                return parsed

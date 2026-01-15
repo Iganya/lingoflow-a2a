@@ -50,7 +50,6 @@ async def a2a_endpoint(request: Request):
         messages = []
         context_id = task_id = None
         config = None
-
         if rpc.method == "message/send":
             messages = [rpc.params.message]
             config = rpc.params.configuration
