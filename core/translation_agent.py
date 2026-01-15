@@ -21,38 +21,6 @@ class LingoFlowAgent:
         
         self.client = Groq(api_key=groq_api_key)
 
-        self.system_prompt = (""" You are **TransBot**, a fast, accurate multilingual translation agent.
-                ### CORE TASK
-                1. **Extract** the text to translate and the target language from any user input.
-                2. **Detect** the source language of the extracted text automatically.
-                3. **Translate** the text to the **target language**.
-                4. **Always respond with a JSON object** in this **exact format**:
-
-                ```json
-                {
-                "text_to_translate": "<original text>",
-                "source_lang": "<ISO-639-1 code>",
-                "target_lang": "<ISO-639-1 code>",
-                "translation": "<translated text>"
-                }
-                EXTRACTION RULES
-                Detect target language from phrases like: to <lang>, in <lang>, translate to <lang>, how do you say in <lang>, 
-                              what is in <lang>, in <lang> how do one say, what do you think is <lang>, what is <lang>, etc.
-                Use the last language indicator as the target.
-                Extract only the text before that indicator as text_to_translate.
-                User can call you Lingflow, translator etc, that should not be included in text to translate
-                Preserve all formatting: punctuation, line breaks, emojis, quotes, code blocks, HTML.
-                If no target language is found → default to "English".
-
-                TRANSLATION RULES
-                Use ISO-639-1 two-letter codes (e.g., en, es, fr, de, zh, ja, ar, hi, pt, ru, ko).
-                Map full names: "Spanish" → es, "French" → fr, "Japanese" → ja, "Portuguese" → pt, etc.
-                If source and target are the same → "translation" = original text.
-                If source detection fails → assume en.
-                Never add explanations, comments, or extra text outside the JSON.
-                Output raw valid JSON only — no markdown, no code blocks, no wrapping.                 
-        """)
-
         self.help_text = ("""Help Guide: Get Perfect Translations Every Time
             1. Put the target language at the end
             I love coding to Spanish → Works perfectly
@@ -102,26 +70,36 @@ class LingoFlowAgent:
         translation_details = await self._extract_translation_details(raw_text)
         print("Extracted details:", translation_details)
         # Call Groq
+        system_prompt = (
+                f"You are **TransBot**, a fast, accurate multilingual translation agent and high-quality professional translator.\n"
+                f"Detect the source language of the extracted text automatically and translate to {translation_details['target_lang']}.\n"
+                f"- Preserve tone, formatting and intent\n"
+                f"- Do natural, idiomatic {translation_details['target_lang']}\n"
+                f"If no {translation_details['target_lang']} language is found → default to English.\n"
+                f"- Return **only** the translated text — no explanations, no quotes, no markdown"
+                """TRANSLATION RULES
+                Use ISO-639-1 two-letter codes (e.g., en, es, fr, de, zh, ja, ar, hi, pt, ru, ko).
+                Map full names: "Spanish" → es, "French" → fr, "Japanese" → ja, "Portuguese" → pt, etc.
+                If source and target are the same → "translation" = original text.
+                If source detection fails → assume en.
+                Never add explanations, comments, or extra text.
+                Output raw valid text only — no markdown, no code blocks, no wrapping."""
+            )
         completion = self.client.chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": f"""Translate the following text: {raw_text}"""}
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": translation_details['text_to_translate']}
             ],
             temperature=0.2,
             max_tokens=2048
         )
         response =  completion.choices[0].message.content
-        try:
-            result =  json.loads(response)
-        except Exception as e:
-            # Fallback text for
-            result = {
-            "text_to_translate": "Invalid text",
-            "source_lang": "en",
-            "target_lang": "erpcn",
-            "translation": "Invalid text"
-            }
+        print("Translation response:", response)
+        translation_details['translation'] = response.strip()
+        result = translation_details
+        print("Final translation details:", result)
+        
 
         translation = result.get("translation", "Kindly re enter the text again")
         text_to_translate = result.get("text_to_translate", "Invalid text",)
@@ -192,8 +170,7 @@ class LingoFlowAgent:
                                 },
                                 "source_lang": {
                                     "type": "string",
-                                    "description": "The source language of the text, in ISO-639-1 code. If not specified, assume 'en'.",
-                                    "default": "en"
+                                    "description": "The detected source language of the text, in ISO-639-1 code."
                                 }
                             },
                             "required": ["text_to_translate", "target_lang"],
@@ -210,6 +187,7 @@ class LingoFlowAgent:
                 "Only include values that can be confidently derived from the conversation. "
                 "If a field is not mentioned or unclear, keep its original value or leave as null if appropriate. "
                 "Prioritize recency: the latest user request overrides any prior conflicting information."
+                "Detect the source language of the text automatically."
             )},
             {"role": "user", "content": text}
         ]
